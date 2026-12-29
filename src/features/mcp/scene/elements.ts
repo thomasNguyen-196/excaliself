@@ -63,6 +63,7 @@ export type Label = Font &
 export type Shape = {
   id: string
   type: ShapeType
+  name?: string | null
   box: Box
   positioned: boolean
   label: Label | null
@@ -149,7 +150,11 @@ export function baseElement(
   const now = Date.now()
   // Only live text carries font and alignment in Excalidraw. Keep explicit
   // defaults for an MCP label added after creation or after a removal.
-  const { fontFamily, fontSize, textAlign } = style
+  const { fontFamily, fontSize, textAlign, layer: stackLayer } = style
+  const customData: Record<string, unknown> = {}
+  if (type !== "line" && (fontFamily || textAlign))
+    customData.mcpLabel = { fontFamily, fontSize, textAlign }
+  if (stackLayer) customData.mcpLayer = stackLayer
   return {
     id,
     type,
@@ -157,7 +162,7 @@ export function baseElement(
     y: box.y,
     width: box.width,
     height: box.height,
-    angle: 0,
+    angle: style.angle ?? 0,
     strokeColor: style.strokeColor ?? DEFAULT_STYLE.strokeColor,
     backgroundColor: style.backgroundColor ?? DEFAULT_STYLE.backgroundColor,
     fillStyle: style.fillStyle ?? "solid",
@@ -165,10 +170,8 @@ export function baseElement(
     strokeStyle: style.strokeStyle ?? DEFAULT_STYLE.strokeStyle,
     roughness: style.roughness ?? 1,
     opacity: style.opacity ?? 100,
-    ...(type !== "line" && (fontFamily || textAlign)
-      ? { customData: { mcpLabel: { fontFamily, fontSize, textAlign } } }
-      : {}),
-    groupIds: [],
+    ...(Object.keys(customData).length > 0 ? { customData } : {}),
+    groupIds: style.groupIds ?? [],
     frameId: null,
     index: null,
     roundness: style.roundness === "sharp" ? null : links.roundness,
@@ -186,7 +189,7 @@ export function baseElement(
     updated: now,
     created: now,
     link: null,
-    locked: false,
+    locked: style.locked ?? false,
   }
 }
 
@@ -230,19 +233,71 @@ function textElement(options: {
 type TextElement = ReturnType<typeof textElement>
 
 /** A container and its label, each pointing at the other. */
-function withText<Container extends { boundElements: BoundElement[] }>(
-  container: Container,
-  text: TextElement | null,
-) {
+function withText<
+  Container extends {
+    boundElements: BoundElement[]
+    customData?: Record<string, unknown>
+    groupIds?: string[]
+  },
+>(container: Container, text: TextElement | null) {
   if (!text) return [container]
   const boundElements = [
     { id: text.id, type: "text" as const },
     ...container.boundElements,
   ]
-  return [{ ...container, boundElements }, text]
+  const mcpLayer = container.customData?.mcpLayer
+  const syncedText = {
+    ...text,
+    ...(container.groupIds?.length ? { groupIds: container.groupIds } : {}),
+    ...(mcpLayer
+      ? {
+          customData: {
+            ...(text as { customData?: Record<string, unknown> }).customData,
+            mcpLayer,
+          },
+        }
+      : {}),
+  }
+  return [{ ...container, boundElements }, syncedText]
 }
 
 export function emitShape(shape: Shape, arrows: BoundElement[]) {
+  if (shape.type === "frame") {
+    const element = {
+      ...baseElement(
+        shape.id,
+        "frame",
+        shape.box,
+        {
+          strokeColor: "#bbb",
+          backgroundColor: "transparent",
+          ...shape.style,
+        },
+        { roundness: null, boundElements: arrows },
+      ),
+      name: shape.name ?? shape.label?.original ?? null,
+    }
+    return [element]
+  }
+  if (shape.type === "stickynote") {
+    const element = {
+      ...baseElement(
+        shape.id,
+        "stickynote",
+        shape.box,
+        {
+          backgroundColor: "#ffec99",
+          ...shape.style,
+        },
+        { roundness: null, boundElements: arrows },
+      ),
+      baseHeight: shape.box.height,
+    }
+    return withText(
+      element,
+      shape.label && boundText(shape, shape.label, element.strokeColor),
+    )
+  }
   const roundness =
     shape.type === "ellipse"
       ? null
@@ -474,7 +529,7 @@ export function arrowLabel(
 }
 
 export function emitFreeText(text: FreeText) {
-  return textElement({
+  const el = textElement({
     id: text.id,
     box: textBox(text),
     label: text.layout,
@@ -484,6 +539,15 @@ export function emitFreeText(text: FreeText) {
     verticalAlign: "top",
     autoResize: text.layout.autoResize,
   })
+  return {
+    ...el,
+    angle: text.skeleton.angle ?? 0,
+    locked: text.skeleton.locked ?? false,
+    groupIds: text.skeleton.groupIds ?? [],
+    ...(text.skeleton.layer
+      ? { customData: { mcpLayer: text.skeleton.layer } }
+      : {}),
+  }
 }
 
 const BASE_62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

@@ -730,18 +730,28 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
    * limit. Writes nothing: edit_drawing proposes it, previews draw it.
    */
   const planDrawingEdit = async (input: z.infer<typeof editInput>) => {
-    const { id, add, embeds, images, libraryItems, change, remove } = input
+    const {
+      id,
+      add,
+      embeds,
+      images,
+      libraryItems,
+      change,
+      remove,
+      rawElements,
+    } = input
     if (
       add.length +
         embeds.length +
         images.length +
         libraryItems.length +
         change.length +
-        remove.length ===
+        remove.length +
+        rawElements.length ===
       0
     )
       throw new Error(
-        "Nothing to change: give add, embeds, images, libraryItems, change, or remove.",
+        "Nothing to change: give add, embeds, images, libraryItems, change, remove, or rawElements.",
       )
     const [drawing, spaces] = await Promise.all([
       findDrawing(id),
@@ -758,7 +768,11 @@ To move a drawing or folder to another shared Space, call move_drawing or move_f
       throw new Error("This drawing's data is damaged and can't be changed.")
     const current = live ?? toRoomElements(scene?.elements)
     const refs: InputRefs = new Map()
-    const plan = planEdit(current, { add, change, remove, embeds }, refs)
+    const plan = planEdit(
+      current,
+      { add, change, remove, embeds, rawElements },
+      refs,
+    )
     const pictures = stored
       ? planImages(images, stored, current)
       : { elements: [], files: [], changes: [] }

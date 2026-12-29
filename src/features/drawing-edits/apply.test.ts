@@ -28,3 +28,33 @@ test("replaces changed elements in place and puts new ones on top", () => {
     el("new", 1),
   ])
 })
+
+test("withEdit honors mcpLayer back/front hints and strips them", () => {
+  const current = [
+    { id: "a", version: 1, versionNonce: 1, index: "a0" },
+    { id: "b", version: 1, versionNonce: 2, index: "a1" },
+  ]
+  const edited = [
+    {
+      id: "bg",
+      version: 1,
+      versionNonce: 3,
+      index: null,
+      customData: { mcpLayer: "back" },
+    },
+    {
+      id: "a",
+      version: 2,
+      versionNonce: 4,
+      index: null,
+      customData: { mcpLayer: "front", keep: true },
+    },
+  ]
+  const merged = withEdit(current, edited)
+  expect(merged.map((el) => el.id)).toEqual(["bg", "b", "a"])
+  expect((merged[0] as { customData?: unknown }).customData).toBeUndefined()
+  expect((merged[2] as { customData?: unknown }).customData).toEqual({
+    keep: true,
+  })
+  expect((merged[2] as { index?: unknown }).index).toBeNull()
+})

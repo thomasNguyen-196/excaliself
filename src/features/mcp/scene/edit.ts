@@ -14,6 +14,7 @@ import {
   center,
   centerBinding,
   type Label,
+  newId,
   outlinePoint,
   type ShapeType,
   type Target,
@@ -22,15 +23,22 @@ import {
 import { type EmbedPlacement, MAX_EMBED_EDITS, planEmbeds } from "./embeds"
 import { type Box, type Point, union } from "./layout"
 import {
+  angle,
+  arrowhead,
   color,
   coordinate,
+  drawingStyle,
   type ElementSkeleton,
+  fontSize,
+  groupIds,
+  layer,
   point,
   ref,
   SceneInputError,
   shapeSkeleton,
   size,
   strokeStyle,
+  strokeWidth,
 } from "./skeleton"
 import { FONT_FAMILY, FONT_SIZE, measureText, wrapText } from "./text"
 
@@ -44,11 +52,17 @@ export const elementChange = z.object({
     .describe(
       "Replace all button destinations of an HTML embed. Pass [] to clear.",
     ),
+  name: z
+    .string()
+    .max(200)
+    .nullable()
+    .optional()
+    .describe("New title of a frame."),
   label: z
     .string()
     .max(2000)
     .optional()
-    .describe('New label of a shape or arrow. "" removes it.'),
+    .describe('New label of a shape, sticky note or arrow. "" removes it.'),
   text: z
     .string()
     .min(1)
@@ -57,13 +71,31 @@ export const elementChange = z.object({
     .describe("New text of a text element."),
   x: coordinate
     .optional()
-    .describe("New left edge of a shape, text or HTML embed."),
+    .describe("New left edge of a shape, text, frame or HTML embed."),
   y: coordinate.optional().describe("New top edge. Leave out to keep it."),
-  width: size.optional().describe("Resizes a shape or HTML embed."),
+  width: size.optional().describe("Resizes a shape, text, frame or HTML embed."),
   height: size.optional(),
   strokeColor: color.optional(),
-  backgroundColor: color.optional().describe("Shapes only."),
+  backgroundColor: color.optional().describe("Shapes and sticky notes."),
   strokeStyle: strokeStyle.optional().describe("Shapes and connectors."),
+  strokeWidth: strokeWidth.optional(),
+  opacity: drawingStyle.shape.opacity,
+  roughness: drawingStyle.shape.roughness,
+  fillStyle: drawingStyle.shape.fillStyle,
+  roundness: drawingStyle.shape.roundness,
+  fontSize: fontSize.optional(),
+  fontFamily: drawingStyle.shape.fontFamily,
+  textAlign: drawingStyle.shape.textAlign,
+  startArrowhead: arrowhead.optional().describe("Arrowhead at start (arrows only)."),
+  endArrowhead: arrowhead.optional().describe("Arrowhead at end (arrows only)."),
+  from: ref
+    .nullable()
+    .optional()
+    .describe("Rebind arrow start to a shape id, or null to detach."),
+  to: ref
+    .nullable()
+    .optional()
+    .describe("Rebind arrow end to a shape id, or null to detach."),
   points: z
     .array(point)
     .min(2)
@@ -74,6 +106,10 @@ export const elementChange = z.object({
     .boolean()
     .optional()
     .describe("Use right-angle elbow routing (arrows only)."),
+  angle: angle.optional(),
+  locked: z.boolean().optional(),
+  groupIds: groupIds.optional(),
+  layer: layer.optional(),
 })
 
 export type ElementChange = z.infer<typeof elementChange>
@@ -83,6 +119,7 @@ export type EditInput = {
   add: ElementSkeleton[]
   change: ElementChange[]
   remove: string[]
+  rawElements?: Record<string, unknown>[]
 }
 
 export type EditPlan = {
@@ -94,11 +131,23 @@ export type EditPlan = {
   changes: string[]
 }
 
-type Kind = "embed" | "shape" | "text" | "connector"
+type Kind = "embed" | "shape" | "text" | "connector" | "frame" | "stickynote"
 
 const SHAPE_TYPES = new Set(["rectangle", "ellipse", "diamond"])
+const TARGET_KINDS = new Set<Kind>(["shape", "embed", "frame", "stickynote"])
 const FIELDS: Record<Kind, (keyof ElementChange)[]> = {
-  embed: ["html", "links", "x", "y", "width", "height"],
+  embed: [
+    "html",
+    "links",
+    "x",
+    "y",
+    "width",
+    "height",
+    "angle",
+    "locked",
+    "groupIds",
+    "layer",
+  ],
   shape: [
     "label",
     "x",
@@ -108,9 +157,75 @@ const FIELDS: Record<Kind, (keyof ElementChange)[]> = {
     "strokeColor",
     "backgroundColor",
     "strokeStyle",
+    "strokeWidth",
+    "opacity",
+    "roughness",
+    "fillStyle",
+    "roundness",
+    "fontSize",
+    "fontFamily",
+    "textAlign",
+    "angle",
+    "locked",
+    "groupIds",
+    "layer",
   ],
-  text: ["text", "x", "y", "strokeColor"],
-  connector: ["label", "strokeColor", "strokeStyle", "points", "elbowed"],
+  text: [
+    "text",
+    "x",
+    "y",
+    "width",
+    "strokeColor",
+    "fontSize",
+    "fontFamily",
+    "textAlign",
+    "opacity",
+    "roughness",
+    "angle",
+    "locked",
+    "groupIds",
+    "layer",
+  ],
+  connector: [
+    "label",
+    "strokeColor",
+    "strokeStyle",
+    "strokeWidth",
+    "opacity",
+    "roughness",
+    "roundness",
+    "fontSize",
+    "fontFamily",
+    "textAlign",
+    "startArrowhead",
+    "endArrowhead",
+    "from",
+    "to",
+    "points",
+    "elbowed",
+    "locked",
+    "groupIds",
+    "layer",
+  ],
+  frame: ["name", "x", "y", "width", "height", "locked", "groupIds", "layer"],
+  stickynote: [
+    "label",
+    "x",
+    "y",
+    "width",
+    "height",
+    "strokeColor",
+    "backgroundColor",
+    "opacity",
+    "roughness",
+    "fontSize",
+    "fontFamily",
+    "textAlign",
+    "angle",
+    "locked",
+    "groupIds",
+    "layer",
+  ],
 }
 
 const num = (value: unknown, fallback = 0) =>
@@ -121,6 +236,8 @@ function kindOf(element: SceneElement): Kind | null {
   const type = str(element.type)
   if (readHtml(element)) return "embed"
   if (SHAPE_TYPES.has(type)) return "shape"
+  if (type === "frame") return "frame"
+  if (type === "stickynote") return "stickynote"
   if (type === "text") return "text"
   if (type === "arrow" || type === "line") return "connector"
   return null
@@ -291,6 +408,24 @@ export function planEdit(
       errors.push(`${where}: a line can't have a label.`)
     if (change.elbowed !== undefined && element.type === "line")
       errors.push(`${where}: a line can't be elbowed.`)
+    if (
+      (change.startArrowhead !== undefined ||
+        change.endArrowhead !== undefined ||
+        change.from !== undefined ||
+        change.to !== undefined) &&
+      element.type === "line"
+    )
+      errors.push(`${where}: arrowheads and shape bindings apply to arrows only.`)
+    for (const [field, targetId] of [
+      ["from", change.from],
+      ["to", change.to],
+    ] as const) {
+      if (typeof targetId !== "string") continue
+      const target = live.get(targetId)
+      const targetKind = target ? kindOf(target) : null
+      if (!target || removed.has(targetId) || !targetKind || !TARGET_KINDS.has(targetKind))
+        errors.push(`${where}.${field}: no shape has id "${targetId}".`)
+    }
   })
   if (embedCount > MAX_EMBED_EDITS)
     errors.push(`Propose up to ${MAX_EMBED_EDITS} embeds at a time.`)
@@ -330,6 +465,11 @@ export function planEdit(
     container: SceneElement,
     original: string | null,
     place: (label: Label, strokeColor: string) => SceneElement,
+    overrides?: {
+      fontSize?: number
+      fontFamily?: "hand-drawn" | "normal" | "code"
+      textAlign?: "left" | "center" | "right"
+    },
   ) => {
     // The label as this plan has it so far: new, changed, or gone.
     const text = labels.get(container.id)
@@ -343,11 +483,21 @@ export function planEdit(
       return
     }
     if (!working && original === null) return
+    const baseFont = fontOf(working, container)
     const label: Label = {
       text: original ?? str(working?.text),
       original: original ?? str(working?.originalText),
-      ...fontOf(working, container),
-      opacity: num(working?.opacity, num(container.opacity, 100)),
+      ...baseFont,
+      ...(overrides?.fontSize !== undefined
+        ? { fontSize: overrides.fontSize }
+        : {}),
+      ...(overrides?.fontFamily !== undefined
+        ? { fontFamily: FONT_FAMILY[overrides.fontFamily] }
+        : {}),
+      ...(overrides?.textAlign !== undefined
+        ? { textAlign: overrides.textAlign }
+        : {}),
+      opacity: num(container.opacity, num(working?.opacity, 100)),
     }
     const placed = place(label, strokeColor)
     if (!text) {
@@ -366,6 +516,10 @@ export function planEdit(
       height: placed.height,
       text: placed.text,
       originalText: placed.originalText,
+      fontSize: placed.fontSize,
+      fontFamily: placed.fontFamily,
+      textAlign: placed.textAlign,
+      opacity: placed.opacity,
       strokeColor,
       // An arrow's label is back on its middle, not where a user dragged it.
       labelPosition: null,
@@ -429,12 +583,57 @@ export function planEdit(
       element.backgroundColor = change.backgroundColor
     if (change.strokeStyle !== undefined)
       element.strokeStyle = change.strokeStyle
+    if (change.strokeWidth !== undefined)
+      element.strokeWidth = change.strokeWidth
+    if (change.opacity !== undefined) element.opacity = change.opacity
+    if (change.roughness !== undefined) element.roughness = change.roughness
+    if (change.fillStyle !== undefined) element.fillStyle = change.fillStyle
+    if (change.roundness !== undefined) {
+      element.roundness =
+        change.roundness === "sharp"
+          ? null
+          : { type: element.type === "rectangle" ? 3 : 2 }
+    }
+    if (change.angle !== undefined) element.angle = change.angle
+    if (change.locked !== undefined) element.locked = change.locked
+    if (change.groupIds !== undefined) element.groupIds = change.groupIds
     if (
       change.strokeColor !== undefined ||
       change.backgroundColor !== undefined
     )
       what.push("color")
-    if (change.strokeStyle !== undefined) what.push("line style")
+    if (
+      change.strokeStyle !== undefined ||
+      change.strokeWidth !== undefined ||
+      change.opacity !== undefined ||
+      change.roughness !== undefined ||
+      change.fillStyle !== undefined ||
+      change.roundness !== undefined
+    )
+      what.push("style")
+    if (change.angle !== undefined) what.push("rotation")
+    if (change.locked !== undefined)
+      what.push(change.locked ? "lock" : "unlock")
+    if (change.groupIds !== undefined) what.push("group")
+    if (change.layer !== undefined) {
+      const prevCustom =
+        element.customData && typeof element.customData === "object"
+          ? (element.customData as Record<string, unknown>)
+          : {}
+      element.customData = { ...prevCustom, mcpLayer: change.layer }
+      element.index = null
+      const boundTextEl = labels.get(element.id)
+      if (boundTextEl) {
+        const textTarget = touch(boundTextEl.id)
+        const prevTextCustom =
+          textTarget.customData && typeof textTarget.customData === "object"
+            ? (textTarget.customData as Record<string, unknown>)
+            : {}
+        textTarget.customData = { ...prevTextCustom, mcpLayer: change.layer }
+        textTarget.index = null
+      }
+      what.push(`layer (${change.layer})`)
+    }
     if (change.x !== undefined || change.y !== undefined) {
       element.x = change.x ?? element.x
       element.y = change.y ?? element.y
@@ -447,6 +646,18 @@ export function planEdit(
     const label =
       change.label === undefined ? null : cleanText(change.label) || ""
     if (change.label !== undefined) what.push("label")
+    const hasTypography =
+      change.fontSize !== undefined ||
+      change.fontFamily !== undefined ||
+      change.textAlign !== undefined
+    if (hasTypography) what.push("typography")
+    const typographyOverrides = hasTypography
+      ? {
+          fontSize: change.fontSize,
+          fontFamily: change.fontFamily,
+          textAlign: change.textAlign,
+        }
+      : undefined
 
     switch (kindOf(original)) {
       case "embed": {
@@ -460,12 +671,56 @@ export function planEdit(
         if (change.links !== undefined) what.push("button destinations")
         break
       }
+      case "frame": {
+        if (change.name !== undefined) {
+          element.name = change.name
+          what.push("name")
+        }
+        if (what.includes("position") || what.includes("size"))
+          moved.add(element.id)
+        break
+      }
+      case "stickynote":
       case "shape": {
+        if (hasTypography) {
+          const prevCustom =
+            element.customData && typeof element.customData === "object"
+              ? (element.customData as Record<string, unknown>)
+              : {}
+          const prevLabel =
+            prevCustom.mcpLabel && typeof prevCustom.mcpLabel === "object"
+              ? (prevCustom.mcpLabel as Record<string, unknown>)
+              : {}
+          element.customData = {
+            ...prevCustom,
+            mcpLabel: {
+              ...prevLabel,
+              ...(change.fontSize !== undefined
+                ? { fontSize: change.fontSize }
+                : {}),
+              ...(change.fontFamily !== undefined
+                ? { fontFamily: change.fontFamily }
+                : {}),
+              ...(change.textAlign !== undefined
+                ? { textAlign: change.textAlign }
+                : {}),
+            },
+          }
+        }
         // A label that no longer fits grows the shape, as in create_drawing.
         const text = label ?? str(labels.get(element.id)?.originalText)
         if (text) {
           const type = targetOf(element).type
-          const font = fontOf(labels.get(element.id), element)
+          const baseFont = fontOf(labels.get(element.id), element)
+          const font = {
+            ...baseFont,
+            ...(change.fontSize !== undefined
+              ? { fontSize: change.fontSize }
+              : {}),
+            ...(change.fontFamily !== undefined
+              ? { fontFamily: FONT_FAMILY[change.fontFamily] }
+              : {}),
+          }
           const wrapped = wrapText(
             text,
             font,
@@ -474,18 +729,33 @@ export function planEdit(
           const needed = containerSize(type, measureText(wrapped, font).height)
           if (needed > num(element.height)) element.height = needed
         }
+        if (element.type === "stickynote") element.baseHeight = element.height
         const geometry =
           what.includes("position") ||
           what.includes("size") ||
           num(element.height) !== num(original.height)
         if (geometry) moved.add(element.id)
-        if (label !== null || geometry || change.strokeColor !== undefined)
-          setLabel(element, label, shapeLabel(element))
+        if (
+          label !== null ||
+          geometry ||
+          change.strokeColor !== undefined ||
+          change.opacity !== undefined ||
+          hasTypography
+        )
+          setLabel(element, label, shapeLabel(element), typographyOverrides)
         break
       }
       case "text": {
-        if (change.text !== undefined) {
-          const text = cleanText(change.text)
+        if (change.fontSize !== undefined) element.fontSize = change.fontSize
+        if (change.fontFamily !== undefined)
+          element.fontFamily = FONT_FAMILY[change.fontFamily]
+        if (change.textAlign !== undefined) element.textAlign = change.textAlign
+        if (change.width !== undefined) element.autoResize = false
+        if (change.text !== undefined || hasTypography || change.width !== undefined) {
+          const text =
+            change.text !== undefined
+              ? cleanText(change.text)
+              : str(element.originalText) || str(element.text)
           const font = fontOf(element)
           const wrapped =
             element.autoResize === false
@@ -498,50 +768,114 @@ export function planEdit(
             height: measured.height,
             ...(element.autoResize === false ? {} : { width: measured.width }),
           })
-          what.push("text")
+          if (change.text !== undefined) what.push("text")
         }
         break
       }
       case "connector": {
+        if (change.startArrowhead !== undefined) {
+          element.startArrowhead = change.startArrowhead
+          what.push("arrowheads")
+        }
+        if (change.endArrowhead !== undefined) {
+          element.endArrowhead = change.endArrowhead
+          if (!what.includes("arrowheads")) what.push("arrowheads")
+        }
+        if (change.from !== undefined) {
+          const prevStart = boundIdOf(element.startBinding)
+          if (prevStart && live.has(prevStart) && !removed.has(prevStart))
+            unbind(prevStart, element.id)
+          if (change.from === null) {
+            element.startBinding = null
+          } else {
+            element.startBinding = centerBinding(change.from)
+            const target = touch(change.from)
+            target.boundElements = [
+              ...boundElementsOf(target),
+              { id: element.id, type: "arrow" },
+            ]
+          }
+          what.push("binding")
+        }
+        if (change.to !== undefined) {
+          const prevEnd = boundIdOf(element.endBinding)
+          if (prevEnd && live.has(prevEnd) && !removed.has(prevEnd))
+            unbind(prevEnd, element.id)
+          if (change.to === null) {
+            element.endBinding = null
+          } else {
+            element.endBinding = centerBinding(change.to)
+            const target = touch(change.to)
+            target.boundElements = [
+              ...boundElementsOf(target),
+              { id: element.id, type: "arrow" },
+            ]
+          }
+          if (!what.includes("binding")) what.push("binding")
+        }
         if (change.elbowed !== undefined) {
           element.elbowed = change.elbowed
           element.roundness = change.elbowed ? null : { type: 2 }
           what.push("routing")
         }
-        if (change.points !== undefined) {
-          const pts = change.points.map(([x, y]): Point => [x, y])
-          const startId = boundIdOf(element.startBinding)
-          const endId = boundIdOf(element.endBinding)
-          const start =
-            live.has(startId) && !removed.has(startId)
-              ? targetOf(read(startId) as SceneElement)
-              : null
-          const end =
-            live.has(endId) && !removed.has(endId)
-              ? targetOf(read(endId) as SceneElement)
-              : null
-          if (start) pts[0] = outlinePoint(start, pts[1])
-          if (end) pts[pts.length - 1] = outlinePoint(end, pts[pts.length - 2])
-          const [x0, y0] = pts[0]
-          const local = pts.map(([x, y]): Point => [x - x0, y - y0])
-          const xs = local.map(([x]) => x)
-          const ys = local.map(([, y]) => y)
-          Object.assign(element, {
-            x: x0,
-            y: y0,
-            width: Math.max(...xs) - Math.min(...xs),
-            height: Math.max(...ys) - Math.min(...ys),
-            points: local,
-          })
-          explicitPath.add(element.id)
-          what.push("path")
+        const rebindMoved =
+          (change.from !== undefined || change.to !== undefined) &&
+          change.points === undefined
+        if (change.points !== undefined || rebindMoved) {
+          const pts =
+            change.points !== undefined
+              ? change.points.map(([x, y]): Point => [x, y])
+              : pointsOf(element)
+          if (pts.length >= 2) {
+            const startId = boundIdOf(element.startBinding)
+            const endId = boundIdOf(element.endBinding)
+            const start =
+              live.has(startId) && !removed.has(startId)
+                ? targetOf(read(startId) as SceneElement)
+                : null
+            const end =
+              live.has(endId) && !removed.has(endId)
+                ? targetOf(read(endId) as SceneElement)
+                : null
+            if (pts.length === 2) {
+              const startAt = start ? center(start) : pts[0]
+              const endAt = end ? center(end) : pts[1]
+              if (start) pts[0] = outlinePoint(start, endAt)
+              if (end) pts[1] = outlinePoint(end, startAt)
+            } else {
+              if (start) pts[0] = outlinePoint(start, pts[1])
+              if (end)
+                pts[pts.length - 1] = outlinePoint(end, pts[pts.length - 2])
+            }
+            const [x0, y0] = pts[0]
+            const local = pts.map(([x, y]): Point => [x - x0, y - y0])
+            const xs = local.map(([x]) => x)
+            const ys = local.map(([, y]) => y)
+            Object.assign(element, {
+              x: x0,
+              y: y0,
+              width: Math.max(...xs) - Math.min(...xs),
+              height: Math.max(...ys) - Math.min(...ys),
+              points: local,
+            })
+            explicitPath.add(element.id)
+            if (change.points !== undefined) what.push("path")
+          }
         }
         if (
           label !== null ||
           change.strokeColor !== undefined ||
-          change.points !== undefined
+          change.opacity !== undefined ||
+          change.points !== undefined ||
+          rebindMoved ||
+          hasTypography
         )
-          setLabel(element, label, connectorLabel(element))
+          setLabel(
+            element,
+            label,
+            connectorLabel(element),
+            typographyOverrides,
+          )
         break
       }
     }
@@ -575,24 +909,46 @@ export function planEdit(
       ? targetOf(read(startId) as SceneElement)
       : null
     const end = live.has(endId) ? targetOf(read(endId) as SceneElement) : null
-    const startAt = start ? center(start) : (points[0] ?? [0, 0])
-    const endAt = end ? center(end) : (points.at(-1) ?? [0, 0])
-    const from = start ? outlinePoint(start, endAt) : startAt
-    const to = end ? outlinePoint(end, startAt) : endAt
     const element = touch(arrow.id)
-    Object.assign(element, {
-      x: from[0],
-      y: from[1],
-      width: Math.abs(to[0] - from[0]),
-      height: Math.abs(to[1] - from[1]),
-      points: [
-        [0, 0],
-        [to[0] - from[0], to[1] - from[1]],
-      ],
-      // The new route aims at each shape's center, whatever it did before.
-      ...(start ? { startBinding: centerBinding(start.id) } : {}),
-      ...(end ? { endBinding: centerBinding(end.id) } : {}),
-    })
+    if (points.length > 2) {
+      const updated = points.map(([x, y]): Point => [x, y])
+      if (start && moved.has(startId))
+        updated[0] = outlinePoint(start, updated[1])
+      if (end && moved.has(endId))
+        updated[updated.length - 1] = outlinePoint(
+          end,
+          updated[updated.length - 2],
+        )
+      const [x0, y0] = updated[0]
+      const local = updated.map(([x, y]): Point => [x - x0, y - y0])
+      const xs = local.map(([x]) => x)
+      const ys = local.map(([, y]) => y)
+      Object.assign(element, {
+        x: x0,
+        y: y0,
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys),
+        points: local,
+      })
+    } else {
+      const startAt = start ? center(start) : (points[0] ?? [0, 0])
+      const endAt = end ? center(end) : (points.at(-1) ?? [0, 0])
+      const from = start ? outlinePoint(start, endAt) : startAt
+      const to = end ? outlinePoint(end, startAt) : endAt
+      Object.assign(element, {
+        x: from[0],
+        y: from[1],
+        width: Math.abs(to[0] - from[0]),
+        height: Math.abs(to[1] - from[1]),
+        points: [
+          [0, 0],
+          [to[0] - from[0], to[1] - from[1]],
+        ],
+        // The new route aims at each shape's center, whatever it did before.
+        ...(start ? { startBinding: centerBinding(start.id) } : {}),
+        ...(end ? { endBinding: centerBinding(end.id) } : {}),
+      })
+    }
     setLabel(element, null, connectorLabel(element))
   }
 
@@ -604,7 +960,8 @@ export function planEdit(
     const element = read(id) as SceneElement
     const box = boxOf(element)
     bounds = bounds ? union(bounds, box) : box
-    if (kindOf(element) === "shape") targets.set(id, targetOf(element))
+    const kind = kindOf(element)
+    if (kind && TARGET_KINDS.has(kind)) targets.set(id, targetOf(element))
   }
   let built: SceneElement[] = []
   try {
@@ -631,6 +988,45 @@ export function planEdit(
         ...boundElementsOf(target),
         { id: element.id, type: "arrow" },
       ]
+    }
+  }
+
+  for (const raw of input.rawElements ?? []) {
+    const rawId = str(raw.id)
+    if (rawId && live.has(rawId) && !removed.has(rawId)) {
+      const target = touch(rawId)
+      const { version, versionNonce, updated } = target
+      Object.assign(target, raw, { id: rawId, version, versionNonce, updated })
+      lines.push(`Patch raw ${str(raw.type) || "element"} [${rawId}]`)
+    } else {
+      const id = rawId || newId()
+      const now = Date.now()
+      const rawEl = {
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        groupIds: [],
+        frameId: null,
+        roundness: null,
+        boundElements: null,
+        link: null,
+        locked: false,
+        ...raw,
+        id,
+        seed: num(raw.seed, randomInt(1, 2 ** 31)),
+        version: 1,
+        versionNonce: randomInt(1, 2 ** 31),
+        isDeleted: raw.isDeleted === true,
+        updated: now,
+        index: null,
+      } as SceneElement
+      created.push(rawEl)
+      lines.push(`Add raw ${str(raw.type) || "element"} [${id}]`)
     }
   }
 

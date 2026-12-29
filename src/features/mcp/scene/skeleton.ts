@@ -11,11 +11,26 @@ export const color = z
 export const ref = z.string().min(1).max(100)
 export const coordinate = z.number().min(-100_000).max(100_000)
 export const size = z.number().min(1).max(10_000)
-const fontSize = z.number().min(8).max(120).describe("Default 20.")
+export const fontSize = z.number().min(8).max(120).describe("Default 20.")
 export const strokeStyle = z.enum(["solid", "dashed", "dotted"])
+export const strokeWidth = z.number().min(1).max(8).describe("Default 2.")
+export const layer = z
+  .enum(["front", "back"])
+  .describe(
+    'Stack order: "back" places the element behind existing elements (e.g. zone backgrounds); default "front".',
+  )
+export const angle = z
+  .number()
+  .min(-6.2832)
+  .max(6.2832)
+  .describe("Rotation in radians (e.g. 0.785 for 45°).")
+export const groupIds = z
+  .array(ref)
+  .max(20)
+  .describe("Group ids shared by elements that move together.")
 // Not z.tuple: its JSON Schema ("items": false) trips some MCP clients.
 export const point = z.array(coordinate).length(2)
-const arrowhead = z
+export const arrowhead = z
   .enum(["arrow", "triangle", "circle", "bar", "diamond"])
   .nullable()
 
@@ -26,12 +41,17 @@ export const drawingStyle = z.object({
   roundness: z.enum(["sharp", "round"]).optional(),
   opacity: z.number().min(0).max(100).optional(),
   textAlign: z.enum(["left", "center", "right"]).optional(),
+  angle: angle.optional(),
+  locked: z.boolean().optional().describe("Lock element against accidental dragging."),
+  groupIds: groupIds.optional(),
+  layer: layer.optional(),
 })
 export type DrawingStyle = z.infer<typeof drawingStyle>
 
 export const shapeSkeleton = z.object({
-  type: z.enum(["rectangle", "ellipse", "diamond"]),
+  type: z.enum(["rectangle", "ellipse", "diamond", "stickynote", "frame"]),
   id: ref.optional().describe("Your own id, for arrows to refer to."),
+  name: z.string().max(200).optional().describe("Title of a frame."),
   x: coordinate.optional().describe("Left edge. Omit x and y to auto-layout."),
   y: coordinate.optional().describe("Top edge."),
   width: size.optional().describe("Omit to fit the label."),
@@ -46,6 +66,7 @@ export const shapeSkeleton = z.object({
   strokeColor: color.optional(),
   backgroundColor: color.optional(),
   strokeStyle: strokeStyle.optional(),
+  strokeWidth: strokeWidth.optional(),
 })
 
 export const textSkeleton = z.object({
@@ -91,7 +112,7 @@ export const connectorSkeleton = z.object({
   ...drawingStyle.shape,
   strokeColor: color.optional(),
   strokeStyle: strokeStyle.optional(),
-  strokeWidth: z.number().min(1).max(8).optional().describe("Default 2."),
+  strokeWidth: strokeWidth.optional(),
   startArrowhead: arrowhead.optional().describe("Default none."),
   endArrowhead: arrowhead
     .optional()

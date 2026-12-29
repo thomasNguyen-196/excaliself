@@ -22,7 +22,14 @@ type Item = {
   name: string
   screenLinks?: EmbedLink[]
   fill: string
+  strokeColor: string
   strokeStyle: string
+  opacity: number
+  locked: boolean
+  elbowed: boolean
+  pointCount: number
+  fontSize: number
+  groupIds: string[]
   /** A connector's ends; for other elements, unused. */
   start: End
   end: End
@@ -41,7 +48,7 @@ const SHAPE_TYPES = new Set([
 ])
 // An unattached arrow end this close to a shape is read as pointing at it.
 const NEAR = 20
-const MAX_ITEMS = 200
+const MAX_ITEMS = 500
 const MAX_TEXT = 300
 
 function read(element: Record<string, unknown>): Item {
@@ -77,7 +84,16 @@ function read(element: Record<string, unknown>): Item {
     name: title ?? str(element.name),
     screenLinks: title ? readLinks(element) : undefined,
     fill: str(element.backgroundColor),
+    strokeColor: str(element.strokeColor),
     strokeStyle: str(element.strokeStyle),
+    opacity: typeof element.opacity === "number" ? element.opacity : 100,
+    locked: element.locked === true,
+    elbowed: element.elbowed === true,
+    pointCount: points.length,
+    fontSize: typeof element.fontSize === "number" ? element.fontSize : 20,
+    groupIds: Array.isArray(element.groupIds)
+      ? element.groupIds.filter((g): g is string => typeof g === "string")
+      : [],
     start: end(element.startBinding, points[0], element.startArrowhead),
     end: end(element.endBinding, points.at(-1), element.endArrowhead),
   }
@@ -166,8 +182,14 @@ export function summarizeScene(
     ]
     if (shape.fill && shape.fill !== "transparent")
       details.push(`, fill ${shape.fill}`)
+    if (shape.strokeColor && shape.strokeColor !== "#1e1e1e")
+      details.push(`, stroke ${shape.strokeColor}`)
     if (shape.strokeStyle && shape.strokeStyle !== "solid")
       details.push(`, ${shape.strokeStyle}`)
+    if (shape.opacity < 100) details.push(`, opacity ${shape.opacity}%`)
+    if (shape.locked) details.push(", locked")
+    if (shape.groupIds.length > 0)
+      details.push(`, groups [${shape.groupIds.join(",")}]`)
     if (shape.screenLinks?.length) {
       const links = shape.screenLinks
         .slice(0, 5)
@@ -208,15 +230,26 @@ export function summarizeScene(
             ? `${start} ↔ ${end}`
             : `${start} — ${end} (${kind}, no arrowheads)`
     const label = labels.get(connector.id)
-    const style =
-      connector.strokeStyle && connector.strokeStyle !== "solid"
-        ? `, ${connector.strokeStyle}`
-        : ""
-    return `${line} ${idOf(connector)}${label ? `, labeled ${quote(label)}` : ""}${style}`
+    const extras: string[] = []
+    if (label) extras.push(`labeled ${quote(label)}`)
+    if (connector.strokeStyle && connector.strokeStyle !== "solid")
+      extras.push(connector.strokeStyle)
+    if (connector.strokeColor && connector.strokeColor !== "#1e1e1e")
+      extras.push(`stroke ${connector.strokeColor}`)
+    if (connector.elbowed) extras.push("elbowed")
+    if (connector.pointCount > 2) extras.push(`${connector.pointCount} pts`)
+    if (connector.locked) extras.push("locked")
+    return `${line} ${idOf(connector)}${extras.length ? `, ${extras.join(", ")}` : ""}`
   }
 
-  const textLine = (text: Item) =>
-    `${quote(text.text)} ${idOf(text)} at ${at(text.box)}${placement(text)}`
+  const textLine = (text: Item) => {
+    const extras: string[] = []
+    if (text.fontSize !== 20) extras.push(`size ${text.fontSize}`)
+    if (text.strokeColor && text.strokeColor !== "#1e1e1e")
+      extras.push(`stroke ${text.strokeColor}`)
+    if (text.locked) extras.push("locked")
+    return `${quote(text.text)} ${idOf(text)} at ${at(text.box)}${extras.length ? `, ${extras.join(", ")}` : ""}${placement(text)}`
+  }
 
   const freedraws = live.filter((item) => item.type === "freedraw").length
   const sections = [

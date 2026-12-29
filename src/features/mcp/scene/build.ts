@@ -39,6 +39,8 @@ const MIN_SIZE: Record<ShapeType, [number, number]> = {
   rectangle: [120, 60],
   ellipse: [120, 70],
   diamond: [140, 90],
+  stickynote: [160, 120],
+  frame: [320, 200],
 }
 // Labels of auto-sized shapes wrap at this width. Diamonds and ellipses
 // grow faster than their text, so they wrap sooner.
@@ -46,6 +48,8 @@ const AUTO_WRAP_WIDTH: Record<ShapeType, number> = {
   rectangle: 200,
   ellipse: 160,
   diamond: 130,
+  stickynote: 180,
+  frame: 300,
 }
 // Room around a label, on top of Excalidraw's padding.
 const LABEL_MARGIN = { x: 16, y: 12 }
@@ -138,7 +142,9 @@ export function buildScene(
     switch (element.type) {
       case "rectangle":
       case "ellipse":
-      case "diamond": {
+      case "diamond":
+      case "stickynote":
+      case "frame": {
         checkPosition(element)
         const id = newId()
         sources?.set(id, index)
@@ -148,6 +154,7 @@ export function buildScene(
           ...sizeShape(element),
           id,
           type: element.type,
+          name: element.name,
           style: element,
           parent: (element.id && clusterOf.get(element.id)) || null,
         })

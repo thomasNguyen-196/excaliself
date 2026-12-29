@@ -14,6 +14,7 @@ import {
 import { TRASH_RETENTION_DAYS } from "@/features/trash/retention"
 import { MAX_SCENE_BYTES } from "./export/scene-file"
 import { elementChange } from "./scene/edit"
+import { sceneElement } from "./scene/element-input"
 import { embedPlacements, flowGuide } from "./scene/embeds"
 import { imagePlacement, MAX_IMAGE_BYTES } from "./scene/images"
 import {
@@ -81,6 +82,13 @@ const editFields = {
     .max(MAX_ELEMENTS)
     .default([])
     .describe("Element ids from read_drawing."),
+  rawElements: z
+    .array(sceneElement)
+    .max(MAX_ELEMENTS)
+    .default([])
+    .describe(
+      "Raw Excalidraw element JSON objects to upsert (add new or replace existing by id) through the Proposal → Apply flow. Use for advanced fields like freedraw, fixedSegments, or custom bindings.",
+    ),
 }
 
 export const editInput = z.object({ id: drawingId, ...editFields })

@@ -340,3 +340,109 @@ test("setting elbowed on a line fails validation", () => {
     plan(elements, { change: [{ id: elements[0].id, elbowed: true }] }),
   ).toThrow(/can't be elbowed/)
 })
+
+test("moving a shape preserves multi-point waypoints on bound arrows", () => {
+  const elements = buildScene({
+    elements: [
+      { type: "rectangle", id: "a", x: 0, y: 0, width: 100, height: 60 },
+      { type: "rectangle", id: "b", x: 300, y: 0, width: 100, height: 60 },
+      {
+        type: "arrow",
+        from: "a",
+        to: "b",
+        elbowed: true,
+        points: [
+          [50, 30],
+          [50, -60],
+          [350, -60],
+          [350, 30],
+        ],
+      },
+    ],
+    clusters: [],
+    direction: "TB",
+  })
+  const boxA = elements[0]
+  const arrow = elements.find((el) => el.type === "arrow")!
+  const result = plan(elements, {
+    change: [{ id: boxA.id, x: 20, y: 10 }],
+  })
+  const updatedArrow = byId(result.elements, arrow.id)
+  expect((updatedArrow.points as unknown[]).length).toBe(4)
+})
+
+test("editing styles, typography, lock, group, angle, layer, rebinding, frame, stickynote, and rawElements", () => {
+  const elements = buildScene({
+    elements: [
+      { type: "rectangle", id: "a", x: 0, y: 0, width: 120, height: 60, label: "A", strokeWidth: 4 },
+      { type: "rectangle", id: "b", x: 300, y: 0, width: 120, height: 60, label: "B" },
+      { type: "rectangle", id: "c", x: 300, y: 200, width: 120, height: 60, label: "C" },
+      { type: "arrow", from: "a", to: "b" },
+      { type: "frame", id: "f1", name: "Zone 1", x: -20, y: -20, width: 500, height: 300, layer: "back" },
+      { type: "stickynote", id: "n1", x: 600, y: 0, label: "Note" },
+    ],
+    clusters: [],
+    direction: "TB",
+  })
+  const boxA = elements.find((el) => el.type === "rectangle" && el.x === 0)!
+  const boxC = elements.find((el) => el.type === "rectangle" && el.y === 200)!
+  const arrow = elements.find((el) => el.type === "arrow")!
+  const frame = elements.find((el) => el.type === "frame")!
+  const note = elements.find((el) => el.type === "stickynote")!
+  expect(boxA.strokeWidth).toBe(4)
+  expect(frame.name).toBe("Zone 1")
+  expect(note.backgroundColor).toBe("#ffec99")
+
+  const result = plan(elements, {
+    change: [
+      {
+        id: boxA.id,
+        strokeWidth: 3,
+        opacity: 80,
+        roughness: 0,
+        fillStyle: "hachure",
+        roundness: "sharp",
+        fontSize: 24,
+        fontFamily: "code",
+        textAlign: "left",
+        angle: 0.5,
+        locked: true,
+        groupIds: ["g1"],
+        layer: "back",
+      },
+      { id: arrow.id, to: boxC.id, startArrowhead: "bar", endArrowhead: "triangle" },
+      { id: frame.id, name: "Zone 1 Updated" },
+      { id: note.id, label: "Updated Note" },
+    ],
+    rawElements: [
+      {
+        type: "freedraw",
+        id: "raw-free-1",
+        x: 10,
+        y: 10,
+        points: [
+          [0, 0],
+          [10, 10],
+        ],
+        pressures: [0.5, 0.5],
+      },
+    ],
+  })
+  expect(byId(result.elements, boxA.id)).toMatchObject({
+    strokeWidth: 3,
+    opacity: 80,
+    roughness: 0,
+    fillStyle: "hachure",
+    roundness: null,
+    angle: 0.5,
+    locked: true,
+    groupIds: ["g1"],
+  })
+  expect(byId(result.elements, arrow.id)).toMatchObject({
+    startArrowhead: "bar",
+    endArrowhead: "triangle",
+    endBinding: expect.objectContaining({ elementId: boxC.id }),
+  })
+  expect(byId(result.elements, frame.id).name).toBe("Zone 1 Updated")
+  expect(byId(result.elements, "raw-free-1").type).toBe("freedraw")
+})
