@@ -372,7 +372,9 @@ function connectorPoints({ skeleton, from, to, route }: Connector): Point[] {
   const anchor = (target: Target | null, point: number[] | undefined): Point =>
     target ? center(target) : [point?.[0] ?? 0, point?.[1] ?? 0]
   let points: Point[]
-  if (route) {
+  if (skeleton.points && skeleton.points.length >= 2) {
+    points = skeleton.points.map(([x, y]): Point => [x, y])
+  } else if (route) {
     points = simplify(route)
   } else if (from && from === to) {
     // A loop off the top-right corner.
@@ -416,12 +418,13 @@ export function emitConnector(connector: Connector) {
   const isLine = skeleton.type === "line"
   // A line attached to shapes is an arrow without heads: lines can't bind.
   const type = isLine && !from && !to ? "line" : "arrow"
+  const elbowed = type === "arrow" && skeleton.elbowed === true
   const binding = (target: Target | null) =>
     target ? centerBinding(target.id) : null
 
   const element = {
     ...baseElement(connector.id, type, box, skeleton, {
-      roundness: { type: 2 },
+      roundness: elbowed ? null : { type: 2 },
       boundElements: [],
     }),
     points: local,
@@ -435,7 +438,7 @@ export function emitConnector(connector: Connector) {
           ? null
           : "arrow"
         : skeleton.endArrowhead,
-    ...(type === "arrow" ? { elbowed: false } : { polygon: false }),
+    ...(type === "arrow" ? { elbowed } : { polygon: false }),
   }
   const { label } = connector
   if (type !== "arrow" || !label) return [element]

@@ -490,3 +490,62 @@ test("unstyled calls keep the original appearance and invalid styles fail valida
     )
   }
 })
+
+test("arrows keep explicit waypoints and support elbowed routing", () => {
+  const [arrow] = build([
+    {
+      type: "arrow",
+      points: [
+        [100, 100],
+        [100, 20],
+        [300, 20],
+        [300, 100],
+      ],
+      elbowed: true,
+    },
+  ])
+  expect(arrow).toMatchObject({
+    type: "arrow",
+    x: 100,
+    y: 100,
+    width: 200,
+    height: 80,
+    elbowed: true,
+    roundness: null,
+    points: [
+      [0, 0],
+      [0, -80],
+      [200, -80],
+      [200, 0],
+    ],
+  })
+})
+
+test("bound arrows with explicit points snap endpoints to outlines", () => {
+  const elements = build([
+    { type: "rectangle", id: "a", x: 0, y: 0, width: 100, height: 60 },
+    { type: "rectangle", id: "b", x: 300, y: 0, width: 100, height: 60 },
+    {
+      type: "arrow",
+      from: "a",
+      to: "b",
+      points: [
+        [50, 30],
+        [50, -40],
+        [350, -40],
+        [350, 30],
+      ],
+      elbowed: true,
+    },
+  ])
+  const arrow = elements.find((el) => el.type === "arrow") as {
+    points: [number, number][]
+    elbowed: boolean
+    startBinding: { elementId: string }
+    endBinding: { elementId: string }
+  }
+  expect(arrow.elbowed).toBe(true)
+  expect(arrow.points).toHaveLength(4)
+  expect(arrow.startBinding.elementId).toBe(elements[0].id)
+  expect(arrow.endBinding.elementId).toBe(elements[1].id)
+})

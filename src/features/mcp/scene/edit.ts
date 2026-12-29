@@ -25,6 +25,7 @@ import {
   color,
   coordinate,
   type ElementSkeleton,
+  point,
   ref,
   SceneInputError,
   shapeSkeleton,
@@ -63,6 +64,16 @@ export const elementChange = z.object({
   strokeColor: color.optional(),
   backgroundColor: color.optional().describe("Shapes only."),
   strokeStyle: strokeStyle.optional().describe("Shapes and connectors."),
+  points: z
+    .array(point)
+    .min(2)
+    .max(50)
+    .optional()
+    .describe("New absolute waypoints [[x, y], ...] of an arrow or line."),
+  elbowed: z
+    .boolean()
+    .optional()
+    .describe("Use right-angle elbow routing (arrows only)."),
 })
 
 export type ElementChange = z.infer<typeof elementChange>
@@ -99,7 +110,7 @@ const FIELDS: Record<Kind, (keyof ElementChange)[]> = {
     "strokeStyle",
   ],
   text: ["text", "x", "y", "strokeColor"],
-  connector: ["label", "strokeColor", "strokeStyle"],
+  connector: ["label", "strokeColor", "strokeStyle", "points", "elbowed"],
 }
 
 const num = (value: unknown, fallback = 0) =>
@@ -278,6 +289,8 @@ export function planEdit(
         errors.push(`${where}: "${key}" doesn't apply to a ${element.type}.`)
     if (change.label !== undefined && element.type === "line")
       errors.push(`${where}: a line can't have a label.`)
+    if (change.elbowed !== undefined && element.type === "line")
+      errors.push(`${where}: a line can't be elbowed.`)
   })
   if (embedCount > MAX_EMBED_EDITS)
     errors.push(`Propose up to ${MAX_EMBED_EDITS} embeds at a time.`)
@@ -405,6 +418,7 @@ export function planEdit(
   }
 
   const moved = new Set<string>()
+  const explicitPath = new Set<string>()
   for (const change of input.change) {
     const original = live.get(change.id) as SceneElement
     const element = touch(change.id)
@@ -488,17 +502,60 @@ export function planEdit(
         }
         break
       }
-      case "connector":
-        if (label !== null || change.strokeColor !== undefined)
+      case "connector": {
+        if (change.elbowed !== undefined) {
+          element.elbowed = change.elbowed
+          element.roundness = change.elbowed ? null : { type: 2 }
+          what.push("routing")
+        }
+        if (change.points !== undefined) {
+          const pts = change.points.map(([x, y]): Point => [x, y])
+          const startId = boundIdOf(element.startBinding)
+          const endId = boundIdOf(element.endBinding)
+          const start =
+            live.has(startId) && !removed.has(startId)
+              ? targetOf(read(startId) as SceneElement)
+              : null
+          const end =
+            live.has(endId) && !removed.has(endId)
+              ? targetOf(read(endId) as SceneElement)
+              : null
+          if (start) pts[0] = outlinePoint(start, pts[1])
+          if (end) pts[pts.length - 1] = outlinePoint(end, pts[pts.length - 2])
+          const [x0, y0] = pts[0]
+          const local = pts.map(([x, y]): Point => [x - x0, y - y0])
+          const xs = local.map(([x]) => x)
+          const ys = local.map(([, y]) => y)
+          Object.assign(element, {
+            x: x0,
+            y: y0,
+            width: Math.max(...xs) - Math.min(...xs),
+            height: Math.max(...ys) - Math.min(...ys),
+            points: local,
+          })
+          explicitPath.add(element.id)
+          what.push("path")
+        }
+        if (
+          label !== null ||
+          change.strokeColor !== undefined ||
+          change.points !== undefined
+        )
           setLabel(element, label, connectorLabel(element))
         break
+      }
     }
     lines.push(`Change ${describeBefore(original)}: ${what.join(", ")}`)
   }
 
   // Arrows bound to a moved shape follow it, straight from outline to outline.
   for (const arrow of live.values()) {
-    if (removed.has(arrow.id) || str(arrow.type) !== "arrow") continue
+    if (
+      removed.has(arrow.id) ||
+      explicitPath.has(arrow.id) ||
+      str(arrow.type) !== "arrow"
+    )
+      continue
     const current = read(arrow.id) as SceneElement
     const startId = boundIdOf(current.startBinding)
     const endId = boundIdOf(current.endBinding)

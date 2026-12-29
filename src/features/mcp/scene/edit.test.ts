@@ -295,3 +295,48 @@ test("a replacement shape label and a first arrow label inherit the requested st
     { fontFamily: 3, textAlign: "left" },
   )
 })
+
+test("changing an arrow's points and elbowed updates its path and preserves it", () => {
+  const elements = buildScene({
+    elements: [
+      { type: "rectangle", id: "a", x: 0, y: 0, width: 100, height: 60 },
+      { type: "rectangle", id: "b", x: 300, y: 0, width: 100, height: 60 },
+      { type: "arrow", from: "a", to: "b", label: "flows" },
+    ],
+    clusters: [],
+    direction: "TB",
+  })
+  const arrow = elements.find((el) => el.type === "arrow")!
+  const result = plan(elements, {
+    change: [
+      {
+        id: arrow.id,
+        elbowed: true,
+        points: [
+          [50, 30],
+          [50, -50],
+          [350, -50],
+          [350, 30],
+        ],
+      },
+    ],
+  })
+  expect(byId(result.elements, arrow.id)).toMatchObject({
+    elbowed: true,
+    roundness: null,
+  })
+  expect((byId(result.elements, arrow.id).points as unknown[]).length).toBe(4)
+  expect(result.changes[0]).toContain("routing")
+  expect(result.changes[0]).toContain("path")
+})
+
+test("setting elbowed on a line fails validation", () => {
+  const elements = buildScene({
+    elements: [{ type: "line", start: [0, 0], end: [100, 0] }],
+    clusters: [],
+    direction: "TB",
+  })
+  expect(() =>
+    plan(elements, { change: [{ id: elements[0].id, elbowed: true }] }),
+  ).toThrow(/can't be elbowed/)
+})

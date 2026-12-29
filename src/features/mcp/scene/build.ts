@@ -202,10 +202,17 @@ export function buildScene(
     }
     connector.from = resolve(from, "from")
     connector.to = resolve(to, "to")
-    if (from === undefined && start === undefined)
-      errors.push(`${where}: give "from" (a shape id) or "start" (a point).`)
-    if (to === undefined && end === undefined)
-      errors.push(`${where}: give "to" (a shape id) or "end" (a point).`)
+    const hasPoints =
+      connector.skeleton.points !== undefined &&
+      connector.skeleton.points.length >= 2
+    if (from === undefined && start === undefined && !hasPoints)
+      errors.push(
+        `${where}: give "from" (a shape id), "start" (a point), or "points".`,
+      )
+    if (to === undefined && end === undefined && !hasPoints)
+      errors.push(
+        `${where}: give "to" (a shape id), "end" (a point), or "points".`,
+      )
   }
 
   if (errors.length > 0) throw new SceneInputError(errors.join("\n"))

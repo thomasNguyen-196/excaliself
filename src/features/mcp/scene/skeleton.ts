@@ -14,7 +14,7 @@ export const size = z.number().min(1).max(10_000)
 const fontSize = z.number().min(8).max(120).describe("Default 20.")
 export const strokeStyle = z.enum(["solid", "dashed", "dotted"])
 // Not z.tuple: its JSON Schema ("items": false) trips some MCP clients.
-const point = z.array(coordinate).length(2)
+export const point = z.array(coordinate).length(2)
 const arrowhead = z
   .enum(["arrow", "triangle", "circle", "bar", "diamond"])
   .nullable()
@@ -72,6 +72,20 @@ export const connectorSkeleton = z.object({
   end: point
     .optional()
     .describe("End point [x, y] when it is not attached to a shape."),
+  points: z
+    .array(point)
+    .min(2)
+    .max(50)
+    .optional()
+    .describe(
+      "Absolute waypoints [[x, y], ...] for curved or elbowed routing. With from/to, endpoints snap to shape outlines.",
+    ),
+  elbowed: z
+    .boolean()
+    .optional()
+    .describe(
+      "Use right-angle elbow routing instead of curved/straight segments (arrows only).",
+    ),
   label: z.string().max(500).optional(),
   fontSize: fontSize.optional(),
   ...drawingStyle.shape,
