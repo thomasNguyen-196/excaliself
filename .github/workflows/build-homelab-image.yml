@@ -1,0 +1,107 @@
+name: Build & deploy homelab image
+
+# Build chạy 100% trên GitHub cloud. X240 chỉ pull + deploy (runner deploy-only).
+# Không trigger pull_request: fork public + self-hosted runner trong LAN.
+on:
+  push:
+    branches: [homelab]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: homelab-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/thomasnguyen-196/excaliself
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      full_tag: ${{ steps.meta.outputs.full_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "full_tag=${IMAGE}:homelab.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.full_tag }}
+            ${{ env.IMAGE }}:homelab-latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-x240:
+    needs: build-and-push
+    if: always() && needs.build-and-push.result == 'success' && github.actor == 'thomasNguyen-196' && github.ref == 'refs/heads/homelab'
+    runs-on: [self-hosted, x240-excaliself-deploy]
+    timeout-minutes: 10
+    steps:
+      - name: Backup Postgres & deploy new image on X240
+        env:
+          NEW_IMAGE: ${{ needs.build-and-push.outputs.full_tag }}
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          DIR="$HOME/homelab/excaliself"
+          COMPOSE="$DIR/compose.yaml"
+          BACKUP_DIR="$DIR/backups"
+          mkdir -p "$BACKUP_DIR"
+
+          PREV_IMAGE=$(grep -m1 'image:.*excaliself' "$COMPOSE" | awk '{print $2}')
+          echo "Previous image: $PREV_IMAGE"
+          echo "Target image:   $NEW_IMAGE"
+
+          if docker ps --format '{{.Names}}' | grep -qx excaliself_db; then
+            echo "Backing up Postgres..."
+            docker exec excaliself_db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$BACKUP_DIR/pre-deploy-${RUN_NUMBER}.sql.gz"
+            ls -1t "$BACKUP_DIR"/pre-deploy-*.sql.gz | tail -n +6 | xargs -r rm -f
+          fi
+
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          docker pull "$NEW_IMAGE"
+          docker logout ghcr.io
+
+          cp "$COMPOSE" "$COMPOSE.prev"
+          python3 - "$COMPOSE" "$NEW_IMAGE" <<'PY'
+          import re, sys
+          path, new_img = sys.argv[1], sys.argv[2]
+          txt = open(path).read()
+          txt = re.sub(r'(image:\s*)ghcr\.io/[^\s]*excaliself[^\s]*', rf'\g<1>{new_img}', txt)
+          open(path, 'w').write(txt)
+          PY
+
+          rollback() {
+            echo "Rolling back to $PREV_IMAGE..."
+            mv "$COMPOSE.prev" "$COMPOSE"
+            (cd "$DIR" && docker compose up -d excaliself)
+            exit 1
+          }
+
+          (cd "$DIR" && docker compose up -d excaliself) || rollback
+
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:3090/api/health >/dev/null 2>&1; then
+              echo "Healthy on attempt $i"
+              rm -f "$COMPOSE.prev"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Health check timed out"
+          rollback
