@@ -24,6 +24,7 @@ import {
   elementSkeleton,
   MAX_ELEMENTS,
 } from "./scene/skeleton"
+import { SKILL_TOPICS } from "./skill"
 
 /** How long edit_drawing and get_drawing_edit wait for the member to decide. */
 export const EDIT_WAIT_MS = 25_000
@@ -103,6 +104,20 @@ const commentBodyInput = z
   .describe("Plain text, up to 2000 characters. No Markdown.")
 
 export const toolDefinitions = {
+  "excaliself-skill": {
+    title: "Excaliself MCP skill guide",
+    description:
+      'Returns the complete usage guide and best-practice playbook for mastering Excaliself MCP (workflow, coordinate grid, elbowed/curved arrow routing with points, z-order layers & locked zone backgrounds, full add/change styling, frames/sticky notes, rawElements escape hatch, and pre-Apply quality checklist). Call with no arguments for the overview & topic index, or pass a topic ("overview", "routing", "layers", "editing", "styling", "raw", "all").',
+    inputSchema: z.object({
+      topic: z
+        .enum(SKILL_TOPICS)
+        .default("overview")
+        .describe(
+          'Guide section to read: "overview" (default), "routing", "layers", "editing", "styling", "raw", or "all".',
+        ),
+    }),
+    annotations: { readOnlyHint: true },
+  },
   list_spaces: {
     title: "List spaces",
     description:
@@ -147,7 +162,7 @@ export const toolDefinitions = {
   read_drawing: {
     title: "Read drawing",
     description:
-      "Describes a drawing with shapes, labels, connections, HTML screen titles and button destinations, positions and element ids for edit_drawing. Supply embedId to read just one HTML screen with its source, buttons (key and label) and links.",
+      "Describes a drawing with shapes, labels, connections (including elbowed & waypoint counts), HTML screen titles and button destinations, positions, colors, opacity, lock/group state, and element ids (up to 500 per section) for edit_drawing. Supply embedId to read just one HTML screen with its source, buttons (key and label) and links.",
     inputSchema: z.object({
       id: z
         .string()
@@ -227,7 +242,7 @@ Images are left out by default: their elements stay, but show as missing images.
 
 ${flowGuide}
 
-Elements: shapes ("rectangle", "ellipse", "diamond") with an optional label; "text"; and "arrow" or "line" connectors that join shapes by id ("from", "to") or run between points ("start", "end"). Shapes and text without x/y are laid out automatically, in "direction", with arrows routed between them; labels wrap and shapes grow to fit. Auto-layout gives the cleanest diagrams: give x/y (top-left, pixels, y grows down) only for layouts a graph can't express, such as grids or timelines. Keep arrow labels to a few words; put detail in shape labels or a text note.
+Elements: shapes ("rectangle", "ellipse", "diamond", "stickynote", "frame" with "name") with an optional label; "text"; and "arrow" or "line" connectors that join shapes by id ("from", "to"), run between points ("start", "end"), or follow explicit absolute waypoints ("points": [[x, y], ...]) with optional "elbowed": true for right-angle corridors. All elements support styling ("strokeWidth", "opacity", "roughness", "fillStyle", "roundness", "angle"), "locked", "groupIds", and "layer" ("back" | "front"). Shapes and text without x/y are laid out automatically, in "direction", with arrows routed between them; labels wrap and shapes grow to fit. Auto-layout gives the cleanest diagrams: give x/y (top-left, pixels, y grows down) only for layouts a graph can't express, such as grids or timelines. Keep arrow labels to a few words; put detail in shape labels or a text note.
 
 Mermaid: a "flowchart"/"graph" diagram, with node shapes, edge labels, dotted and thick edges, subgraphs (drawn as titled boxes), and node colors from "style id fill:#a5d8ff,stroke:#1971c2" lines (hex or named colors) (classDef and class are ignored). Other Mermaid diagram types are not supported. Simple elements and Mermaid are laid out together; arrows may join flowchart nodes by their Mermaid ids.
 
@@ -353,12 +368,13 @@ Retrying the same file returns the same ids with status "existing". Items keep t
     description: `Proposes a change to an existing drawing. Nothing changes until the member clicks Apply on the drawing in Excaliself, where they see a preview; this tool then reports "applied", "discarded", or "stale". It waits up to ${EDIT_WAIT_MS / 1000} seconds for that, then returns "pending": tell the member to open the link, and call get_drawing_edit later. Check the result first with preview_drawing_edit (omit summary, nothing proposed), fix what it reports, and preview again, so the member gets one clean proposal.
 
 Read the drawing with read_drawing first, and refer to its elements by the [id …] it shows.
-- add: new elements, in create_drawing's format. Arrows may join existing shapes by element id ("from", "to"). Give new shapes x/y next to the shapes they relate to (read_drawing gives positions); without x/y they are laid out beside the drawing.
+- add: new elements, in create_drawing's format (including "frame", "stickynote", "points" + "elbowed" arrows, "layer": "back" | "front", "locked", "groupIds", "angle", "strokeWidth"). Arrows may join existing shapes by element id ("from", "to"); with "points", endpoints snap to shape outlines. Give new shapes x/y next to the shapes they relate to (read_drawing gives positions); without x/y they are laid out beside the drawing.
 - embeds: ${flowGuide} For existing screens, call read_drawing with embedId and use the exact returned button keys. A destination can also be an existing HTML screen's element id. Use change with an element id and html, links, x, y, width or height. Omit links to retain destinations for unique ids or unambiguous labels across HTML edits. Pass [] to clear them.
 - images: pictures as data URLs (up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB each, and the whole call under 4 MB), placed by their top-left corner. They sit below the elements in add, so arrows and text can point at them.
 - libraryItems: place copies of Team library items. Get item ids and sizes with list_library_items; x/y position each copy's top-left corner. This accepts library item ids, not drawing ids.
-- change: by element id. Shapes take label, x/y (move), width/height, colors, and strokeStyle; text takes text, x/y, and strokeColor; arrows take label, strokeColor, and strokeStyle. Arrows bound to a moved shape follow it. To attach an arrow to other shapes, remove it and add a new one.
-- remove: element ids. A shape's label goes with it; arrows bound to it stay, unattached.`,
+- change: by element id. Shapes and sticky notes take label, x/y, width/height, colors, strokeStyle, strokeWidth, opacity, roughness, fillStyle, roundness, fontSize, fontFamily, textAlign, angle, locked, groupIds, and layer ("back" | "front"); frames take name, x/y, width/height, locked, groupIds, layer; text takes text, x/y, width (wrapping), strokeColor, fontSize, fontFamily, textAlign, opacity, roughness, angle, locked, groupIds, layer; arrows take label, colors/style/strokeWidth/opacity/roughness/roundness, typography, startArrowhead/endArrowhead, from/to (rebind or null to detach), points, elbowed, locked, groupIds, layer. Arrows bound to a moved shape follow it while preserving multi-point waypoints.
+- remove: element ids. A shape's label goes with it; arrows bound to it stay, unattached.
+- rawElements: raw Excalidraw element JSON objects to upsert (add new or patch existing by id) through the same Proposal → Apply flow (for freedraw, fixedSegments, or custom bindings).`,
     inputSchema: z.object({
       id: drawingId,
       summary: z

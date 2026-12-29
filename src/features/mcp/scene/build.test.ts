@@ -549,3 +549,12 @@ test("bound arrows with explicit points snap endpoints to outlines", () => {
   expect(arrow.startBinding.elementId).toBe(elements[0].id)
   expect(arrow.endBinding.elementId).toBe(elements[1].id)
 })
+
+test("layer: back elements are ordered before normal elements in buildScene", () => {
+  const elements = build([
+    { type: "rectangle", id: "fg", x: 40, y: 40, width: 100, height: 60 },
+    { type: "rectangle", id: "bg", x: 0, y: 0, width: 200, height: 140, layer: "back" },
+  ])
+  expect(elements[0].x).toBe(0)
+  expect(elements[1].x).toBe(40)
+})

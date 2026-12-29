@@ -244,7 +244,7 @@ export function buildScene(
     }
   const boundTo = (target: Target) => bindings.get(target) ?? []
   // Outer clusters first, so each box sits behind what it holds.
-  return withIndices([
+  const ordered = [
     ...screens,
     ...[...clusters.values()].flatMap((cluster) =>
       emitCluster(cluster, boundTo(cluster), graph.style),
@@ -254,6 +254,13 @@ export function buildScene(
     ),
     ...connectors.flatMap(emitConnector),
     ...texts.map(emitFreeText),
+  ]
+  const isBack = (el: object) =>
+    (el as { customData?: { mcpLayer?: string } }).customData?.mcpLayer ===
+    "back"
+  return withIndices([
+    ...ordered.filter(isBack),
+    ...ordered.filter((el) => !isBack(el)),
   ])
 }
 
