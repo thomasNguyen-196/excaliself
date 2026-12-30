@@ -296,6 +296,48 @@ test("a replacement shape label and a first arrow label inherit the requested st
   )
 })
 
+test("changing a bound arrow to horizontal explicit points preserves y and updates fixedPoints", () => {
+  const elements = buildScene({
+    elements: [
+      { type: "rectangle", id: "a", x: 305, y: 2000, width: 200, height: 314 },
+      { type: "rectangle", id: "b", x: 591, y: 2250, width: 200, height: 404 },
+      { type: "arrow", from: "a", to: "b" },
+    ],
+    clusters: [],
+    direction: "TB",
+  })
+  const [a, b, arrow] = elements
+  const result = plan(elements, {
+    change: [
+      {
+        id: arrow.id,
+        elbowed: true,
+        points: [
+          [511, 2275],
+          [585, 2275],
+        ],
+      },
+    ],
+  })
+  const updated = byId(result.elements, arrow.id)
+  expect(endpoints(updated)).toEqual([
+    [511, 2275],
+    [585, 2275],
+  ])
+  expect(updated.elbowed).toBe(true)
+  expect(updated.roundness).toBeNull()
+  expect(updated.startBinding).toMatchObject({
+    elementId: a.id,
+    fixedPoint: [1, 0.8758],
+    mode: "orbit",
+  })
+  expect(updated.endBinding).toMatchObject({
+    elementId: b.id,
+    fixedPoint: [0, 0.0619],
+    mode: "orbit",
+  })
+})
+
 test("changing an arrow's points and elbowed updates its path and preserves it", () => {
   const elements = buildScene({
     elements: [

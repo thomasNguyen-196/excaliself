@@ -13,10 +13,12 @@ import {
   boundText,
   center,
   centerBinding,
+  edgeBinding,
   type Label,
   newId,
   outlinePoint,
   type ShapeType,
+  snapExplicitEndpoint,
   type Target,
   textSpace,
 } from "./elements"
@@ -837,7 +839,19 @@ export function planEdit(
               live.has(endId) && !removed.has(endId)
                 ? targetOf(read(endId) as SceneElement)
                 : null
-            if (pts.length === 2) {
+            if (change.points !== undefined) {
+              if (start) pts[0] = snapExplicitEndpoint(start, pts[0], pts[1])
+              if (end) {
+                pts[pts.length - 1] = snapExplicitEndpoint(
+                  end,
+                  pts[pts.length - 1],
+                  pts[pts.length - 2],
+                )
+              }
+              if (start) element.startBinding = edgeBinding(start, pts[0])
+              if (end)
+                element.endBinding = edgeBinding(end, pts[pts.length - 1])
+            } else if (pts.length === 2) {
               const startAt = start ? center(start) : pts[0]
               const endAt = end ? center(end) : pts[1]
               if (start) pts[0] = outlinePoint(start, endAt)

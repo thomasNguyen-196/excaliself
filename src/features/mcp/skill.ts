@@ -64,7 +64,7 @@ Use **one real bound arrow** with \`elbowed: true\` and absolute canvas \`points
 }
 \`\`\`
 - \`points\` are **absolute canvas coordinates** \`[[x, y], ...]\` (2–50 points), matching \`read_drawing\` positions.
-- When \`from\` / \`to\` are provided, the server automatically snaps \`points[0]\` and \`points[last]\` to each shape's outline toward the adjacent waypoint and converts to Excalidraw local offsets.
+- When \`from\` / \`to\` are provided, endpoints already on or outside each shape's edge stay at their exact coordinates (endpoints strictly inside project straight along the first/last segment to the outline), and \`startBinding.fixedPoint\` / \`endBinding.fixedPoint\` are computed on the matching edge so 90° segments stay straight.
 - \`elbowed: true\` automatically sets \`roundness: null\` for crisp 90° corners.
 - For **curved arcs** over obstacles, omit \`elbowed\` (default \`false\`) and supply 3+ \`points\` with \`roundness: "round"\`.
 - Explicit \`points\` are never simplified away.

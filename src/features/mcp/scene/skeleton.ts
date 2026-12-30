@@ -99,7 +99,7 @@ export const connectorSkeleton = z.object({
     .max(50)
     .optional()
     .describe(
-      "Absolute waypoints [[x, y], ...] for curved or elbowed routing. With from/to, endpoints snap to shape outlines.",
+      "Absolute waypoints [[x, y], ...] for curved or elbowed routing. With from/to, endpoints preserve their waypoint alignment and bind at the matching edge fixedPoint instead of snapping toward shape centers.",
     ),
   elbowed: z
     .boolean()

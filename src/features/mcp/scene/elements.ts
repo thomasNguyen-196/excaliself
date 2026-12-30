@@ -32,6 +32,63 @@ export const centerBinding = (elementId: string) => ({
   mode: "orbit",
 })
 
+export function fixedPointFor(target: Target, pt: Point): [number, number] {
+  const clamp = (n: number) => Math.min(1, Math.max(0, n))
+  const round = (n: number) => Math.round(n * 10_000) / 10_000 || 0
+  let fx = round(clamp((pt[0] - target.box.x) / (target.box.width || 1)))
+  let fy = round(clamp((pt[1] - target.box.y) / (target.box.height || 1)))
+  if (fx === 0.5 && fy === 0.5) [fx, fy] = [0.5001, 0.5001]
+  return [fx, fy]
+}
+
+export function edgeBinding(target: Target, pt: Point) {
+  return {
+    elementId: target.id,
+    fixedPoint: fixedPointFor(target, pt),
+    mode: "orbit",
+  }
+}
+
+/**
+ * Keeps an explicit endpoint untouched when it already lies on or outside the
+ * target box; if strictly inside, projects it straight along `anchor -> toward`
+ * to the box outline + binding gap without pulling toward the shape center.
+ */
+export function snapExplicitEndpoint(
+  target: Target,
+  anchor: Point,
+  toward: Point,
+): Point {
+  const { x, y, width, height } = target.box
+  const right = x + width
+  const bottom = y + height
+  if (
+    anchor[0] <= x ||
+    anchor[0] >= right ||
+    anchor[1] <= y ||
+    anchor[1] >= bottom
+  ) {
+    return [anchor[0], anchor[1]]
+  }
+  const dx = toward[0] - anchor[0]
+  const dy = toward[1] - anchor[1]
+  const length = Math.hypot(dx, dy)
+  if (length === 0) return [anchor[0], anchor[1]]
+  const tx =
+    dx > 0 ? (right - anchor[0]) / dx : dx < 0 ? (x - anchor[0]) / dx : Infinity
+  const ty =
+    dy > 0
+      ? (bottom - anchor[1]) / dy
+      : dy < 0
+        ? (y - anchor[1]) / dy
+        : Infinity
+  const t = Math.min(tx, ty)
+  return [
+    anchor[0] + dx * t + (dx / length) * BINDING_GAP,
+    anchor[1] + dy * t + (dy / length) * BINDING_GAP,
+  ]
+}
+
 export type Style = DrawingStyle & {
   fontSize?: number
   strokeColor: string
@@ -426,10 +483,20 @@ function connectorPoints({ skeleton, from, to, route }: Connector): Point[] {
   // Validation guarantees a point wherever there is no shape.
   const anchor = (target: Target | null, point: number[] | undefined): Point =>
     target ? center(target) : [point?.[0] ?? 0, point?.[1] ?? 0]
-  let points: Point[]
   if (skeleton.points && skeleton.points.length >= 2) {
-    points = skeleton.points.map(([x, y]): Point => [x, y])
-  } else if (route) {
+    const points = skeleton.points.map(([x, y]): Point => [x, y])
+    if (from) points[0] = snapExplicitEndpoint(from, points[0], points[1])
+    if (to) {
+      points[points.length - 1] = snapExplicitEndpoint(
+        to,
+        points[points.length - 1],
+        points[points.length - 2],
+      )
+    }
+    return points
+  }
+  let points: Point[]
+  if (route) {
     points = simplify(route)
   } else if (from && from === to) {
     // A loop off the top-right corner.
@@ -474,8 +541,15 @@ export function emitConnector(connector: Connector) {
   // A line attached to shapes is an arrow without heads: lines can't bind.
   const type = isLine && !from && !to ? "line" : "arrow"
   const elbowed = type === "arrow" && skeleton.elbowed === true
-  const binding = (target: Target | null) =>
-    target ? centerBinding(target.id) : null
+  const hasExplicitPoints = Boolean(
+    skeleton.points && skeleton.points.length >= 2,
+  )
+  const binding = (target: Target | null, pt: Point) =>
+    target
+      ? hasExplicitPoints
+        ? edgeBinding(target, pt)
+        : centerBinding(target.id)
+      : null
 
   const element = {
     ...baseElement(connector.id, type, box, skeleton, {
@@ -483,8 +557,9 @@ export function emitConnector(connector: Connector) {
       boundElements: [],
     }),
     points: local,
-    startBinding: type === "arrow" ? binding(from) : null,
-    endBinding: type === "arrow" ? binding(to) : null,
+    startBinding: type === "arrow" ? binding(from, points[0]) : null,
+    endBinding:
+      type === "arrow" ? binding(to, points[points.length - 1]) : null,
     startArrowhead:
       skeleton.startArrowhead === undefined ? null : skeleton.startArrowhead,
     endArrowhead:

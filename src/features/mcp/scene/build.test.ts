@@ -521,6 +521,40 @@ test("arrows keep explicit waypoints and support elbowed routing", () => {
   })
 })
 
+test("bound arrows with explicit points preserve orthogonal alignment and edge fixedPoints", () => {
+  const elements = build([
+    { type: "rectangle", id: "a", x: 305, y: 2000, width: 200, height: 314 },
+    { type: "rectangle", id: "b", x: 591, y: 2250, width: 200, height: 404 },
+    {
+      type: "arrow",
+      from: "a",
+      to: "b",
+      points: [
+        [511, 2275],
+        [585, 2275],
+      ],
+      elbowed: true,
+    },
+  ])
+  const [a, b, arrow] = elements
+  expect(endpoints(arrow)).toEqual([
+    [511, 2275],
+    [585, 2275],
+  ])
+  expect(arrow.elbowed).toBe(true)
+  expect(arrow.roundness).toBeNull()
+  expect(arrow.startBinding).toMatchObject({
+    elementId: a.id,
+    fixedPoint: [1, 0.8758],
+    mode: "orbit",
+  })
+  expect(arrow.endBinding).toMatchObject({
+    elementId: b.id,
+    fixedPoint: [0, 0.0619],
+    mode: "orbit",
+  })
+})
+
 test("bound arrows with explicit points snap endpoints to outlines", () => {
   const elements = build([
     { type: "rectangle", id: "a", x: 0, y: 0, width: 100, height: 60 },
@@ -538,16 +572,18 @@ test("bound arrows with explicit points snap endpoints to outlines", () => {
       elbowed: true,
     },
   ])
-  const arrow = elements.find((el) => el.type === "arrow") as {
-    points: [number, number][]
-    elbowed: boolean
-    startBinding: { elementId: string }
-    endBinding: { elementId: string }
-  }
+  const arrow = elements.find((el) => el.type === "arrow") as Built
   expect(arrow.elbowed).toBe(true)
   expect(arrow.points).toHaveLength(4)
-  expect(arrow.startBinding.elementId).toBe(elements[0].id)
-  expect(arrow.endBinding.elementId).toBe(elements[1].id)
+  expect([arrow.x, arrow.y]).toEqual([50, -6])
+  expect(arrow.startBinding).toMatchObject({
+    elementId: elements[0].id,
+    fixedPoint: [0.5, 0],
+  })
+  expect(arrow.endBinding).toMatchObject({
+    elementId: elements[1].id,
+    fixedPoint: [0.5, 0],
+  })
 })
 
 test("layer: back elements are ordered before normal elements in buildScene", () => {
